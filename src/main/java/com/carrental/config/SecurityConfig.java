@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import org.springframework.http.HttpMethod;
+
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -29,13 +31,19 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;
 
-    // Password Encoder
+    // =====================================
+    // PASSWORD ENCODER
+    // =====================================
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
-    // CORS Configuration
+    // =====================================
+    // CORS CONFIGURATION
+    // =====================================
+
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
 
@@ -70,7 +78,10 @@ public class SecurityConfig {
         return source;
     }
 
-    // Spring Security Filter Chain
+    // =====================================
+    // SECURITY FILTER CHAIN
+    // =====================================
+
     @Bean
     public SecurityFilterChain filterChain(
             HttpSecurity http,
@@ -90,27 +101,33 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Public Authentication APIs
+                // Allow browser CORS preflight
+                .requestMatchers(
+                    HttpMethod.OPTIONS,
+                    "/**"
+                ).permitAll()
+
+                // Public authentication APIs
                 .requestMatchers(
                     "/api/auth/**"
                 ).permitAll()
 
-                // Public Car APIs
+                // Public car APIs
                 .requestMatchers(
                     "/api/cars/**"
                 ).permitAll()
 
-                // Public Car Images
+                // Public car images
                 .requestMatchers(
                     "/uploads/cars/**"
                 ).permitAll()
 
-                // Public Profile Images
+                // Public profile images
                 .requestMatchers(
                     "/uploads/profiles/**"
                 ).permitAll()
 
-                // Error Endpoint
+                // Error endpoint
                 .requestMatchers(
                     "/error"
                 ).permitAll()
@@ -120,11 +137,10 @@ public class SecurityConfig {
                     "/api/admin/**"
                 ).hasRole("ADMIN")
 
-                // All other APIs require authentication
+                // Remaining endpoints require authentication
                 .anyRequest().authenticated()
             )
 
-            // JWT Filter
             .addFilterBefore(
                 jwt,
                 UsernamePasswordAuthenticationFilter.class
