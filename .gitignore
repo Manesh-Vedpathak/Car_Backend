@@ -1,0 +1,9 @@
+target/
+.classpath
+.project
+.settings/
+*.log
+backend-error.txt
+uploads/
+.env
+application-local.properties
