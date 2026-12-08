@@ -1,9 +1,29 @@
+# Maven
 target/
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE
 .classpath
 .project
 .settings/
+.idea/
+.vscode/
+
+# Logs
 *.log
 backend-error.txt
+
+# Uploads
 uploads/
+
+# Environment files
 .env
+.env.*
+!.env.example
+
+# Local configurations
 application-local.properties
+
+# Operating system
+.DS_Store
+Thumbs.db
