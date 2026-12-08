@@ -2,18 +2,21 @@
 # BUILD STAGE
 # ==========================================
 
-FROM eclipse-temurin:21-jdk AS build
+FROM maven:3.9.9-eclipse-temurin-21 AS build
 
 WORKDIR /app
 
-# Copy Maven project
-COPY . .
+# Copy Maven configuration
+COPY pom.xml .
 
-# Give Maven wrapper permission
-RUN chmod +x mvnw
+# Download dependencies
+RUN mvn dependency:go-offline -B
+
+# Copy source code
+COPY src ./src
 
 # Build Spring Boot application
-RUN ./mvnw clean package -DskipTests
+RUN mvn clean package -DskipTests
 
 
 # ==========================================
@@ -24,11 +27,11 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
-# Copy generated JAR
+# Copy generated Spring Boot JAR
 COPY --from=build /app/target/car-rental-backend-1.0.0.jar app.jar
 
-# Render port
+# Render application port
 EXPOSE 8080
 
-# Start Spring Boot
+# Start application
 ENTRYPOINT ["sh", "-c", "java -Dserver.port=${PORT:-8080} -jar app.jar"]
