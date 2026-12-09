@@ -4,6 +4,7 @@ import com.carrental.model.Car;
 import com.carrental.repository.CarRepository;
 import com.carrental.repository.BookingRepository;
 import com.carrental.service.CarImageStorageService;
+import com.carrental.service.CarImageStorageService.StoredImage;
 
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
@@ -33,7 +34,7 @@ public class CarController {
     }
 
     // =====================================
-    // CUSTOMER - ACTIVE CARS ONLY
+    // CUSTOMER - ACTIVE CARS
     // =====================================
 
     @GetMapping("/cars")
@@ -49,15 +50,15 @@ public class CarController {
     public Car publicCar(@PathVariable Long id) {
 
         Car car = cars.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Car not found."
-                ));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Car not found."
+            ));
 
         if (!Boolean.TRUE.equals(car.getActive())) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "This car is currently unavailable due to servicing or maintenance."
+                HttpStatus.CONFLICT,
+                "This car is currently unavailable."
             );
         }
 
@@ -78,20 +79,21 @@ public class CarController {
     // =====================================
 
     @PostMapping(
-            value = "/admin/cars",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+        value = "/admin/cars",
+        consumes = MediaType.MULTIPART_FORM_DATA_VALUE
     )
     @ResponseStatus(HttpStatus.CREATED)
     public Car create(
-            @RequestPart("car") Car car,
-            @RequestPart("image") MultipartFile image
+        @RequestPart("car") Car car,
+        @RequestPart("image") MultipartFile image
     ) throws IOException {
 
         car.setId(null);
 
-        String imageUrl = imageStorage.store(image);
+        StoredImage uploaded = imageStorage.store(image);
 
-        car.setImageUrl(imageUrl);
+        car.setImageUrl(uploaded.url());
+        car.setImagePublicId(uploaded.publicId());
 
         if (car.getActive() == null) {
             car.setActive(true);
@@ -103,7 +105,7 @@ public class CarController {
         } catch (RuntimeException ex) {
 
             try {
-                imageStorage.delete(imageUrl);
+                imageStorage.delete(uploaded.publicId());
             } catch (IOException cleanupException) {
                 ex.addSuppressed(cleanupException);
             }
@@ -117,24 +119,25 @@ public class CarController {
     // =====================================
 
     @PutMapping(
-            value = "/admin/cars/{id}",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+        value = "/admin/cars/{id}",
+        consumes = MediaType.MULTIPART_FORM_DATA_VALUE
     )
     public Car update(
-            @PathVariable Long id,
-            @RequestPart("car") Car input,
-            @RequestPart(value = "image", required = false)
-            MultipartFile image
+        @PathVariable Long id,
+        @RequestPart("car") Car input,
+        @RequestPart(value = "image", required = false)
+        MultipartFile image
     ) throws IOException {
 
         Car car = cars.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Car not found."
-                ));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Car not found."
+            ));
 
-        String oldImageUrl = car.getImageUrl();
-        String newImageUrl = null;
+        String oldPublicId = car.getImagePublicId();
+
+        StoredImage uploaded = null;
 
         car.setName(input.getName());
         car.setCompany(input.getCompany());
@@ -149,28 +152,41 @@ public class CarController {
             car.setActive(input.getActive());
         }
 
+        // Upload new image only when selected
         if (image != null && !image.isEmpty()) {
-            newImageUrl = imageStorage.store(image);
-            car.setImageUrl(newImageUrl);
+
+            uploaded = imageStorage.store(image);
+
+            car.setImageUrl(uploaded.url());
+            car.setImagePublicId(uploaded.publicId());
         }
 
         try {
 
-            Car savedCar = cars.save(car);
+            Car saved = cars.save(car);
 
-            if (newImageUrl != null &&
-                    !newImageUrl.equals(oldImageUrl)) {
+            // Delete old image after successful database update
+            if (uploaded != null &&
+                    oldPublicId != null &&
+                    !oldPublicId.equals(uploaded.publicId())) {
 
-                imageStorage.delete(oldImageUrl);
+                try {
+                    imageStorage.delete(oldPublicId);
+                } catch (IOException cleanupException) {
+                    System.err.println(
+                        "Old Cloudinary image cleanup failed: "
+                        + cleanupException.getMessage()
+                    );
+                }
             }
 
-            return savedCar;
+            return saved;
 
         } catch (RuntimeException ex) {
 
-            if (newImageUrl != null) {
+            if (uploaded != null) {
                 try {
-                    imageStorage.delete(newImageUrl);
+                    imageStorage.delete(uploaded.publicId());
                 } catch (IOException cleanupException) {
                     ex.addSuppressed(cleanupException);
                 }
@@ -181,20 +197,20 @@ public class CarController {
     }
 
     // =====================================
-    // ADMIN - ACTIVATE / DEACTIVATE
+    // ADMIN - AVAILABILITY
     // =====================================
 
     @PatchMapping("/admin/cars/{id}/availability")
     public Car updateAvailability(
-            @PathVariable Long id,
-            @RequestParam Boolean active
+        @PathVariable Long id,
+        @RequestParam Boolean active
     ) {
 
         Car car = cars.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Car not found."
-                ));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Car not found."
+            ));
 
         car.setActive(active);
 
@@ -202,38 +218,45 @@ public class CarController {
     }
 
     // =====================================
-    // ADMIN - PERMANENT DELETE
+    // ADMIN - DELETE CAR
     // =====================================
 
     @DeleteMapping("/admin/cars/{id}")
     public ResponseEntity<?> delete(
-            @PathVariable Long id
-    ) throws IOException {
+        @PathVariable Long id
+    ) {
 
         Car car = cars.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Car not found."
-                ));
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.NOT_FOUND,
+                "Car not found."
+            ));
 
         if (bookings.existsByCarId(id)) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "This car has booking history and cannot be permanently deleted. Deactivate it instead."
+                HttpStatus.CONFLICT,
+                "This car has booking history and cannot be permanently deleted. Deactivate it instead."
             );
         }
 
-        String imageUrl = car.getImageUrl();
+        String publicId = car.getImagePublicId();
 
         cars.delete(car);
 
-        imageStorage.delete(imageUrl);
+        try {
+            imageStorage.delete(publicId);
+        } catch (IOException ex) {
+            System.err.println(
+                "Cloudinary image cleanup failed: "
+                + ex.getMessage()
+            );
+        }
 
         return ResponseEntity.ok(
-                Map.of(
-                        "message",
-                        "Car permanently deleted successfully."
-                )
+            Map.of(
+                "message",
+                "Car permanently deleted successfully."
+            )
         );
     }
 }

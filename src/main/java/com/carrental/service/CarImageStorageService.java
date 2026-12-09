@@ -1,136 +1,128 @@
 package com.carrental.service;
 
-import org.springframework.beans.factory.annotation.Value;
+import com.cloudinary.Cloudinary;
+import com.cloudinary.utils.ObjectUtils;
+
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class CarImageStorageService {
 
-    @Value("${app.upload.dir:uploads}")
-    private String uploadDirectory;
+    private final Cloudinary cloudinary;
 
-    private Path getCarImageDirectory() {
-        return Path.of(uploadDirectory)
-                .toAbsolutePath()
-                .normalize()
-                .resolve("cars");
+    public CarImageStorageService(Cloudinary cloudinary) {
+        this.cloudinary = cloudinary;
     }
 
+    // Uploaded image details
+    public record StoredImage(
+        String url,
+        String publicId
+    ) {}
+
     // =====================================
-    // STORE CAR IMAGE LOCALLY
+    // UPLOAD IMAGE TO CLOUDINARY
     // =====================================
 
-    public String store(MultipartFile file) throws IOException {
+    public StoredImage store(MultipartFile file)
+            throws IOException {
 
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Please select a car image."
+                "Please select a car image."
             );
         }
 
         String contentType = file.getContentType();
 
-        String extension;
+        Set<String> allowedTypes = Set.of(
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+        );
 
-        if ("image/jpeg".equalsIgnoreCase(contentType)) {
-            extension = ".jpg";
-        } else if ("image/png".equalsIgnoreCase(contentType)) {
-            extension = ".png";
-        } else if ("image/webp".equalsIgnoreCase(contentType)) {
-            extension = ".webp";
-        } else {
+        if (contentType == null ||
+                !allowedTypes.contains(contentType)) {
+
             throw new IllegalArgumentException(
-                    "Only JPG, PNG and WEBP images are allowed."
+                "Only JPG, PNG and WEBP images are allowed."
             );
         }
 
         if (file.getSize() > 5 * 1024 * 1024) {
             throw new IllegalArgumentException(
-                    "Image size must not exceed 5 MB."
+                "Image size must not exceed 5 MB."
             );
         }
 
-        Path directory = getCarImageDirectory();
+        String uniqueName =
+            "car-" + UUID.randomUUID();
 
-        Files.createDirectories(directory);
+        Map<?, ?> result = cloudinary.uploader().upload(
+            file.getBytes(),
 
-        String fileName = UUID.randomUUID() + extension;
+            ObjectUtils.asMap(
+                "folder", "velora/cars",
+                "public_id", uniqueName,
+                "resource_type", "image",
+                "overwrite", false
+            )
+        );
 
-        Path destination = directory.resolve(fileName)
-                .normalize();
+        String secureUrl =
+            (String) result.get("secure_url");
 
-        if (!destination.startsWith(directory)) {
-            throw new IOException("Invalid image file path.");
-        }
+        String publicId =
+            (String) result.get("public_id");
 
-        try (InputStream inputStream = file.getInputStream()) {
-            Files.copy(
-                    inputStream,
-                    destination,
-                    StandardCopyOption.REPLACE_EXISTING
+        if (secureUrl == null || publicId == null) {
+            throw new IOException(
+                "Cloudinary did not return image details."
             );
         }
 
-        return "/uploads/cars/" + fileName;
+        return new StoredImage(
+            secureUrl,
+            publicId
+        );
     }
 
     // =====================================
-    // DELETE OLD LOCAL CAR IMAGE
+    // DELETE IMAGE FROM CLOUDINARY
     // =====================================
 
-    public void delete(String imageUrl) throws IOException {
+    public void delete(String publicId)
+            throws IOException {
 
-        if (imageUrl == null || imageUrl.isBlank()) {
+        if (publicId == null || publicId.isBlank()) {
             return;
         }
 
-        String imagePath = imageUrl;
+        Map<?, ?> result = cloudinary.uploader().destroy(
+            publicId,
 
-        // Support existing absolute URLs.
-        try {
-            java.net.URI uri = java.net.URI.create(imageUrl);
+            ObjectUtils.asMap(
+                "resource_type", "image",
+                "invalidate", true
+            )
+        );
 
-            if (uri.isAbsolute()) {
-                imagePath = uri.getPath();
-            }
-        } catch (IllegalArgumentException ex) {
-            return;
+        String status = String.valueOf(
+            result.get("result")
+        );
+
+        if (!"ok".equals(status) &&
+                !"not found".equals(status)) {
+
+            throw new IOException(
+                "Cloudinary image deletion failed: " + status
+            );
         }
-
-        String prefix = "/uploads/cars/";
-
-        // Do not delete external or old Cloudinary images.
-        if (imagePath == null || !imagePath.startsWith(prefix)) {
-            return;
-        }
-
-        String fileName = imagePath.substring(prefix.length());
-
-        // Only allow a single filename, not another directory.
-        if (fileName.isBlank()
-                || fileName.contains("/")
-                || fileName.contains("\\")
-                || !fileName.matches(
-                    "[a-fA-F0-9-]+\\.(jpg|png|webp)"
-                )) {
-            return;
-        }
-
-        Path directory = getCarImageDirectory();
-        Path imageFile = directory.resolve(fileName).normalize();
-
-        if (!imageFile.startsWith(directory)) {
-            return;
-        }
-
-        Files.deleteIfExists(imageFile);
     }
 }
